@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>xiaomiev-cf · 个人车辆数据台账</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%233ecfaf'/%3E%3Ctext x='32' y='42' font-size='26' font-family='sans-serif' font-weight='800' text-anchor='middle' fill='%2304241d'%3EMI%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- 登录页 -->
+  <div id="loginView" class="login-wrap hidden">
+    <div class="login-card">
+      <div class="brand"><span class="brand-mark">MI</span><div><h1>xiaomiev-cf</h1><p>个人车辆数据台账</p></div></div>
+      <p class="muted">私有部署 · 原始格式留档 · 自动补齐历史</p>
+      <form id="loginForm" class="form">
+        <label>用户名<input id="user" type="text" required autocomplete="username" placeholder="默认 admin" value="admin" /></label>
+        <label>管理密码<input id="pwd" type="password" required autocomplete="current-password" placeholder="输入管理密码" /></label>
+        <button class="btn primary" type="submit">进入台账</button>
+      </form>
+      <p id="loginErr" class="err"></p>
+      <p class="muted" style="font-size:12px;line-height:1.6">忘记密码？用部署时的 Cloudflare API Token 运行 <code>scripts/reset-password.sh</code> 即可重置，无需旧密码。</p>
+    </div>
+  </div>
+
+  <!-- 主应用 -->
+  <div id="appView" class="shell hidden">
+    <header class="topbar">
+      <div class="menu-wrap">
+        <button id="menuBtn" class="brand-mark menu-btn" type="button" aria-haspopup="true" aria-expanded="false" aria-label="打开菜单" title="xiaomiev-cf · 菜单">MI</button>
+        <div id="appMenu" class="menu-pop hidden" role="menu">
+          <div class="menu-head">
+            <b>xiaomiev-cf</b>
+            <span id="menuVehicle" class="menu-sub">未绑定车辆</span>
+          </div>
+          <button type="button" class="menu-item" id="menuTheme" role="menuitem"><span>主题</span><em id="menuThemeLabel">深色</em></button>
+          <button type="button" class="menu-item" id="menuSync" role="menuitem"><span>同步</span><em id="menuSyncLabel">立即同步</em></button>
+          <button type="button" class="menu-item" id="menuSettings" role="menuitem"><span>设置</span><em>地图 · 账号</em></button>
+          <button type="button" class="menu-item" id="menuLogout" role="menuitem"><span>退出</span><em>退出登录</em></button>
+        </div>
+      </div>
+      <nav id="nav">
+        <button data-view="dashboard" class="active">总览</button>
+        <button data-view="trips">行程</button>
+        <button data-view="footprint">足迹</button>
+        <button data-view="charging">充电</button>
+        <button data-view="efficiency">能效</button>
+        <button data-view="status">车况</button>
+      </nav>
+      <div class="top-meta">
+        <span id="vehicleBadge" class="badge">未绑定车辆</span>
+        <span id="syncMeta" class="sync-meta"></span>
+      </div>
+    </header>
+    <div class="main">
+      <div class="content-head"><h2 id="viewTitle">总览</h2></div>
+      <div id="content" class="content"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

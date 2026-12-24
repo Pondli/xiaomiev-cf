@@ -1,0 +1,29 @@
+name = "xiaomiev-cf"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+# 静态前端资产（Workers Static Assets 免费档）
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+# D1：逐条原格式数据
+[[d1_databases]]
+binding = "DB"
+database_name = "xiaomiev-cf-db"
+database_id = "REPLACE_WITH_YOUR_D1_ID"
+migrations_dir = "schema"
+
+# 说明：不依赖 R2，全部原始数据逐条保存在 D1（免费档 5GB），
+# 避免账号未开通 R2 导致部署失败；无需额外开通任何付费服务。
+
+# Cron：每小时自动补拉缺失历史（免费档 10ms CPU/次，靠游标分步推进）
+[triggers]
+crons = ["0 * * * *"]
+
+# 说明：以下为 Secret，绝不写入本文件，通过 `wrangler secret put` 设置：
+#   ADMIN_PASSWORD      —— 管理端登录密码
+#   ADMIN_USERNAME      —— 管理端用户名（默认 admin）
+#   AUTH_SECRET         —— 会话签名与凭据加密密钥（openssl rand -hex 32 生成）
+#   AMAP_KEY            —— 可选：高德地图 Web JS API Key（不设则用免 Key 高德瓦片）
+#   AMAP_SECURITY_CODE  —— 可选：高德安全密钥（配合 AMAP_KEY 使用）

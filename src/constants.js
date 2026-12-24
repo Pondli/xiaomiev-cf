@@ -1,0 +1,32 @@
+// 小米 Passport / ICCC 公共常量（协议事实复现，非私有接口拷贝）
+export const ICCC_BASE = 'https://mobile.iccc.xiaomiev.com/mobile';
+export const ACCOUNT_BASE = 'https://account.xiaomi.com/pass';
+export const SID = 'iccc_app_api';
+export const CALLBACK = `${ICCC_BASE}/sts`;
+export const APP_PACKAGE = 'com.mi.car.mobile';
+
+export const UA_HTTP = 'Runner/25121723 CFNetwork/3860.300.31 Darwin/25.2.0';
+export const UA_PASSPORT =
+  'Dalvik/2.1.0 (Linux; U; Android 15; 25128PNA1C Build/BP2A.250605.031.A3) ' +
+  'APP/car.mobile APPV/26040914 MK/WGlhb21pIDE1IFVsdHJh ' +
+  'SDKV/5.3.0 PassportSDK/5.3.0 XiaomiAccountSSO/5.3.0 ' +
+  'CPN/com.mi.car.mobile passport-ui/5.3.0 ' +
+  'DEVT/UGhvbmU= BRA/WGlhb21p DEVS/QW5kcm9pZA==';
+
+export const CAR_VIEW_LIST = [
+  'SIDE_VIEW_DARK', 'TOP_VIEW_DARK', 'OBLIQUE_VIEW_HALF', 'SIDE_VIEW_DARK_HD',
+];
+
+// 实时车况 iid 集合：电量/续航/里程/车速/档位、座舱与空调、门窗、胎压、远程启动
+// 含义均来自 2026-12-24 实测与公开逆向资料交叉核对；语义未确证的 iid 不请求、不展示
+export const REFRESH_IIDS = [
+  '4.4.1', '4.4.3', '13.2.1', '13.3.1', '13.6.1',
+  '7.2.1', '7.2.3', '7.1.1', '7.1.4', '7.7.13', '7.7.12',
+  '2.1.3', '2.8.3',
+  '5.1.1', '5.2.1', '5.3.1', '5.4.1',
+  '9.1.1', '9.2.1', '9.3.1', '9.4.1', '9.5.1',
+  '13.11.4', '13.11.5',
+];
+
+// 单次 Cron/手动同步最多推进的阶段数（贴合 Workers Free 10ms CPU / 50 子请求）
+export const SYNC_BATCH = 6;
