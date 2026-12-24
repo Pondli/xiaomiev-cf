@@ -6,43 +6,66 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const num = (v, d = 1) => v == null || v === '' ? '—' : Number(v).toFixed(d);
 const pad2 = n => String(n).padStart(2, '0');
-// 小米时间字段有两种形态：trip/list 为毫秒时间戳，trip/detail 为 "YYYY-MM-DD HH:mm:ss" 字符串
+// 页面时间一律按北京时间（Asia/Shanghai）展示，与浏览器所在时区无关
+const TZ = 'Asia/Shanghai';
+const TZ_FMT = new Intl.DateTimeFormat('en-CA', {
+  timeZone: TZ, hourCycle: 'h23',
+  year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit',
+});
+const cst = t => {
+  const o = {};
+  for (const p of TZ_FMT.formatToParts(new Date(t))) if (p.type !== 'literal') o[p.type] = p.value;
+  return o;
+};
+// 小米时间字段有两种形态：trip/list 为毫秒时间戳，trip/detail 为 "YYYY-MM-DD HH:mm:ss" 字符串（北京时间）
 function parseTime(v) {
   if (v == null || v === '') return null;
   if (typeof v === 'number' && Number.isFinite(v)) return v;
   const s = String(v).trim();
   if (/^\d{10,}$/.test(s)) return Number(s);
+  // 带时区的 ISO 串（如 2026-12-24T12:17:05.085Z）按绝对时刻解析
+  if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i.test(s)) {
+    const t = Date.parse(s.replace(' ', 'T'));
+    if (!Number.isNaN(t)) return t;
+  }
+  // 不带时区的本地时间串按北京时间（UTC+8）解析
   const m = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
-  if (m) return new Date(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)).getTime();
+  if (m) return Date.UTC(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)) - 8 * 3600000;
   const t = Date.parse(s.replace(' ', 'T'));
   return Number.isNaN(t) ? null : t;
 }
-const dt = v => { const t = parseTime(v); return t == null ? '—' : new Date(t).toLocaleString('zh-CN', { hour12: false }); };
+const dt = v => { const t = parseTime(v); if (t == null) return '—'; const p = cst(t); return `${p.year}/${p.month}/${p.day} ${p.hour}:${p.minute}:${p.second}`; };
 const dayKeyOf = v => {
   if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v)) return v.slice(0, 10);
   const t = parseTime(v);
   if (t == null) return '';
-  const d = new Date(t);
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  const p = cst(t);
+  return `${p.year}-${p.month}-${p.day}`;
 };
 const hm = v => {
-  if (typeof v === 'string') { const m = v.match(/(\d{1,2}):(\d{2})/); if (m) return `${pad2(m[1])}:${m[2]}`; }
+  if (typeof v === 'string' && !/(Z|[+-]\d{2}:?\d{2})$/i.test(v.trim())) {
+    const m = v.match(/(\d{1,2}):(\d{2})/);
+    if (m) return `${pad2(m[1])}:${m[2]}`;
+  }
   const t = parseTime(v);
   if (t == null) return '—';
-  const d = new Date(t);
-  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  const p = cst(t);
+  return `${p.hour}:${p.minute}`;
 };
 const WD = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 const fmtDay = day => {
   if (!day) return '—';
-  const d = new Date(`${day}T00:00:00`);
-  return Number.isNaN(d.getTime()) ? day : `${d.getFullYear()}年${pad2(d.getMonth() + 1)}月${pad2(d.getDate())}日 ${WD[d.getDay()]}`;
+  const d = new Date(`${day}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return day;
+  const [y, m, dd] = day.split('-');
+  return `${y}年${m}月${dd}日 ${WD[d.getUTCDay()]}`;
 };
 const fmtSync = v => {
   const t = parseTime(v);
   if (t == null) return '—';
-  const d = new Date(t);
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  const p = cst(t);
+  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
 };
 const STAGES = {
   cars: '检查车辆', months: '检查月份', month_stats: '补拉月度统计', data_page: '补拉总览',
@@ -98,7 +121,7 @@ const TITLES = { dashboard: '总览', trips: '行程', charging: '充电', footp
 const kpi = (label, value, sub = '', unit = '') => `<div class="card kpi"><div class="label">${esc(label)}</div><div class="value">${esc(value)}${unit && value !== '—' ? `<small>${esc(unit)}</small>` : ''}</div><div class="sub">${esc(sub)}</div></div>`;
 const infoGrid = items => `<div class="info-grid">${items.map(([k, v]) => `<div class="info-card"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>`;
 const infoCard = (label, value, { unit = '', stat = false, tone = '' } = {}) => `<div class="info-card${stat ? ' stat' : ''}${tone ? ' tone-' + tone : ''}"><span>${esc(label)}</span><b>${esc(value == null || value === '' ? '—' : value)}${unit && value != null && value !== '' ? `<small>${esc(unit)}</small>` : ''}</b></div>`;
-const nowCST = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+const nowCST = () => { const p = cst(Date.now()); return `${p.year}-${p.month}-${p.day}`; };
 const empty = msg => `<div class="card empty"><div class="big">◌</div>${esc(msg)}</div>`;
 const table = (head, rows) => `<div class="card"><table><thead><tr>${head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
 
@@ -283,7 +306,7 @@ async function render() {
     const phase = state.cursor?.phase || 'cars';
     const lastSync = fmtSync(state.cursor?.lastOk || state.cursor?.lastRun);
     const mileage = V.mileage || null;
-    const todayStart = new Date().setHours(0, 0, 0, 0);
+    const todayStart = new Date(nowCST() + 'T00:00:00+08:00').getTime();
     const since30 = Date.now() - 30 * 86400000;
     const t30 = trips.filter(t => Number(t.tripStartTime) > since30);
     const km30 = t30.reduce((s, t) => s + Number(t.drivingMileage || 0) / 1000, 0);
