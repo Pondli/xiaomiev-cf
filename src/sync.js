@@ -10,8 +10,12 @@ const emptyCursor = () => ({
   phase: 'cars', vid: '', months: [], monthIdx: 0,
   chargeMonths: [], chargeIdx: 0, doneChargeMonths: [],
   activeDays: [], dayIdx: 0, pendingTrips: [],
+  emptyDays: [],
   lastRun: null, lastOk: null, lastError: null, records: 0,
 });
+
+// 行程明细（trip/list、trip/detail、trip/track）小米服务端仅保留近 365 天，更早日期返回空
+const TRIP_DETAIL_RETENTION_DAYS = 365;
 
 async function validAuth(env, skipRefresh = false) {
   let auth = await loadAuth(env.DB, env.AUTH_SECRET);
@@ -59,6 +63,12 @@ function recentDays(count = 7) {
     out.push(`${d.getUTCFullYear()}${pad2(d.getUTCMonth() + 1)}${pad2(d.getUTCDate())}`);
   }
   return out;
+}
+
+// 北京时间的 YYYYMMDD（offsetDays 可为负），与服务端窗口按自然日对齐
+function cstDay(offsetDays = 0) {
+  const d = new Date(Date.now() + offsetDays * 86400000 + 8 * 3600000);
+  return `${d.getUTCFullYear()}${pad2(d.getUTCMonth() + 1)}${pad2(d.getUTCDate())}`;
 }
 
 // 从月度统计的每日里程中筛出活跃日，精准补拉行程明细
@@ -196,17 +206,25 @@ export async function syncStep(env, skipRefresh = false) {
 
     // 阶段 8：按月度统计中的活跃日逐日补拉行程列表
     if (!Array.isArray(cur.activeDays)) cur.activeDays = recentDays(7);
+    if (!Array.isArray(cur.emptyDays)) cur.emptyDays = [];
     if (cur.phase === 'trip_days') {
+      const cutoff = cstDay(-TRIP_DETAIL_RETENTION_DAYS);
       while (budget() && cur.dayIdx < cur.activeDays.length) {
         const day = cur.activeDays[cur.dayIdx++];
+        const expired = day < cutoff;
+        // 超出保留期且此前已确认无明细：不再请求
+        if (expired && cur.emptyDays.includes(day)) continue;
         if (!(await exists(db, 'trip/list', day))) {
           const resp = await api.getTripList(auth, vid, day, 1);
-          for (const d of Array.isArray(resp?.data) ? resp.data : []) {
+          const list = Array.isArray(resp?.data) ? resp.data : [];
+          for (const d of list) {
             await saveRaw(db, 'trip/list', d, vid);
             for (const t of d?.carTripList || []) {
               if (t?.tripId) cur.pendingTrips.push(String(t.tripId));
             }
           }
+          // 超窗日期空响应即确认无明细，记入游标避免后续每次同步重复请求
+          if (expired && !list.length) cur.emptyDays.push(day);
           steps++;
         }
       }
