@@ -72,7 +72,13 @@ export async function qrInit() {
 
 // 2) 长轮询等待扫码一次（约 55s，前端可循环调用）
 export async function qrPoll(lpUrl, deviceId) {
-  const r = await fetch(lpUrl, { ...passportInit(deviceId), signal: AbortSignal.timeout(58000) });
+  let r;
+  try {
+    r = await fetch(lpUrl, { ...passportInit(deviceId), signal: AbortSignal.timeout(58000) });
+  } catch (e) {
+    if (e?.name === 'TimeoutError' || e?.name === 'AbortError') return { scanned: false };
+    throw e;
+  }
   if (r.status !== 200) return { scanned: false };
   const d = parseXiaomi(await r.text());
   if (!d.location) return { scanned: false };

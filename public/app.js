@@ -407,7 +407,246 @@ async function loadFullTrack(tripId) {
   } catch { return null; }
 }
 
+// 统一双月日期范围选择器（单次弹窗内完成起止日期选择，外观沿用 .date-range-pill）
+const drpState = { pop: null, anchor: null, range: null, onChange: null, leftY: 0, leftM: 0, pickStart: '', hoverDay: '' };
+const DRP_WD = ['日', '一', '二', '三', '四', '五', '六'];
+const drpShiftMonth = (y, m, delta) => {
+  const total = y * 12 + m + delta;
+  return [Math.floor(total / 12), ((total % 12) + 12) % 12];
+};
+function renderDateRangePill(id, range, ariaLabel = '选择日期范围') {
+  const from = range?.from || '', to = range?.to || '';
+  return `<div class="date-range-pill drp-trigger" id="${esc(id)}" role="button" tabindex="0" aria-haspopup="dialog" aria-expanded="false" aria-label="${esc(ariaLabel)}">
+    <span class="drp-ico" aria-hidden="true">${ICO.cal}</span>
+    <span class="drp-val${from ? '' : ' is-placeholder'}" data-drp-from>${esc(from || '开始日期')}</span>
+    <span class="dr-sep" aria-hidden="true">→</span>
+    <span class="drp-val${to ? '' : ' is-placeholder'}" data-drp-to>${esc(to || '结束日期')}</span>
+    <button type="button" class="drp-clear${from || to ? '' : ' hidden'}" data-drp-clear aria-label="清空日期" title="清空日期">×</button>
+  </div>`;
+}
+function syncDateRangePill(el, range) {
+  if (!el) return;
+  const from = range?.from || '', to = range?.to || '';
+  const fEl = $('[data-drp-from]', el), tEl = $('[data-drp-to]', el), cEl = $('[data-drp-clear]', el);
+  if (fEl) { fEl.textContent = from || '开始日期'; fEl.classList.toggle('is-placeholder', !from); }
+  if (tEl) { tEl.textContent = to || '结束日期'; tEl.classList.toggle('is-placeholder', !to); }
+  if (cEl) cEl.classList.toggle('hidden', !from && !to);
+}
+function closeDateRangePopover() {
+  if (drpState.anchor) {
+    drpState.anchor.classList.remove('is-open');
+    drpState.anchor.setAttribute('aria-expanded', 'false');
+  }
+  if (drpState.pop) drpState.pop.classList.add('hidden');
+  drpState.anchor = null;
+  drpState.range = null;
+  drpState.onChange = null;
+  drpState.pickStart = '';
+  drpState.hoverDay = '';
+}
+function drpRangeBounds() {
+  if (drpState.pickStart) {
+    const a = drpState.pickStart, b = drpState.hoverDay || a;
+    return a <= b ? [a, b] : [b, a];
+  }
+  const f = drpState.range?.from || '', t = drpState.range?.to || '';
+  if (f && t) return f <= t ? [f, t] : [t, f];
+  if (f) return [f, f];
+  if (t) return [t, t];
+  return ['', ''];
+}
+function drpPaintHighlight() {
+  if (!drpState.pop) return;
+  const [s, e] = drpRangeBounds();
+  $$('.drp-cell[data-day]', drpState.pop).forEach(cell => {
+    const d = cell.dataset.day;
+    const isStart = !!s && d === s;
+    const isEnd = !!e && d === e;
+    const inRange = !!s && !!e && d > s && d < e;
+    cell.classList.toggle('is-range-start', isStart);
+    cell.classList.toggle('is-range-end', isEnd);
+    cell.classList.toggle('is-in-range', inRange);
+  });
+  const hint = $('.drp-hint', drpState.pop);
+  if (hint) {
+    if (drpState.pickStart) hint.textContent = `已选起点 ${drpState.pickStart}，请点击结束日期`;
+    else if (s && e) hint.textContent = `${s} 至 ${e}`;
+    else hint.textContent = '点击选择开始与结束日期';
+  }
+}
+function drpBuildMonth(y, m, side) {
+  const today = nowCST();
+  const firstDow = new Date(Date.UTC(y, m, 1)).getUTCDay();
+  const daysInMonth = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  const prevDays = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const cells = [];
+  for (let i = firstDow - 1; i >= 0; i--) {
+    cells.push(`<button type="button" class="drp-cell is-other" disabled><span class="drp-day">${prevDays - i}</span></button>`);
+  }
+  for (let d = 1; d <= daysInMonth; d++) {
+    const iso = `${y}-${pad2(m + 1)}-${pad2(d)}`;
+    cells.push(`<button type="button" class="drp-cell${iso === today ? ' is-today' : ''}" data-day="${iso}"><span class="drp-day">${d}</span></button>`);
+  }
+  const rem = 42 - cells.length;
+  for (let d = 1; d <= rem; d++) {
+    cells.push(`<button type="button" class="drp-cell is-other" disabled><span class="drp-day">${d}</span></button>`);
+  }
+  const leftNav = side === 'left' || side === 'single'
+    ? '<button type="button" class="drp-nav" data-nav="-12" title="上一年">«</button><button type="button" class="drp-nav" data-nav="-1" title="上一月">‹</button>'
+    : '';
+  const rightNav = side === 'right' || side === 'single'
+    ? '<button type="button" class="drp-nav" data-nav="1" title="下一月">›</button><button type="button" class="drp-nav" data-nav="12" title="下一年">»</button>'
+    : '';
+  return `<div class="drp-month">
+    <div class="drp-head">
+      <div class="drp-nav-grp">${leftNav}</div>
+      <span class="drp-title">${y} 年 ${m + 1} 月</span>
+      <div class="drp-nav-grp is-right">${rightNav}</div>
+    </div>
+    <div class="drp-weekdays">${DRP_WD.map(w => `<span>${w}</span>`).join('')}</div>
+    <div class="drp-grid">${cells.join('')}</div>
+  </div>`;
+}
+function drpPosition() {
+  const pop = drpState.pop, anchor = drpState.anchor;
+  if (!pop || !anchor) return;
+  const rect = anchor.getBoundingClientRect();
+  const pw = pop.offsetWidth || 554, ph = pop.offsetHeight || 320;
+  const vw = window.innerWidth, vh = window.innerHeight;
+  let left = rect.left;
+  if (left + pw > vw - 12) left = Math.max(12, rect.right - pw);
+  if (left < 12) left = 12;
+  let top = rect.bottom + 6;
+  if (top + ph > vh - 12 && rect.top - ph - 6 >= 12) top = rect.top - ph - 6;
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.top = `${Math.round(top)}px`;
+}
+function drpRender() {
+  const pop = drpState.pop;
+  if (!pop) return;
+  const narrow = window.innerWidth <= 640;
+  const [ry, rm] = drpShiftMonth(drpState.leftY, drpState.leftM, 1);
+  pop.innerHTML = `<div class="drp-panels">
+    ${drpBuildMonth(drpState.leftY, drpState.leftM, narrow ? 'single' : 'left')}
+    ${narrow ? '' : drpBuildMonth(ry, rm, 'right')}
+  </div>
+  <div class="drp-foot">
+    <span class="drp-hint"></span>
+    <div class="drp-foot-btns">
+      <button type="button" class="drp-foot-btn" data-drp-act="clear">清空</button>
+      <button type="button" class="drp-foot-btn is-accent" data-drp-act="today">今天</button>
+    </div>
+  </div>`;
+  drpPaintHighlight();
+  drpPosition();
+}
+function ensureDateRangePopover() {
+  if (drpState.pop) return drpState.pop;
+  const pop = document.createElement('div');
+  pop.id = 'drpPopover';
+  pop.className = 'drp-pop hidden';
+  pop.setAttribute('role', 'dialog');
+  pop.setAttribute('aria-label', '选择日期范围');
+  document.body.appendChild(pop);
+  pop.addEventListener('pointerover', e => {
+    if (!drpState.pickStart) return;
+    const cell = e.target.closest?.('.drp-cell[data-day]');
+    if (!cell) return;
+    const d = cell.dataset.day;
+    if (d !== drpState.hoverDay) { drpState.hoverDay = d; drpPaintHighlight(); }
+  });
+  pop.addEventListener('click', e => {
+    e.stopPropagation();
+    const nav = e.target.closest?.('[data-nav]');
+    if (nav) {
+      const [ny, nm] = drpShiftMonth(drpState.leftY, drpState.leftM, Number(nav.dataset.nav));
+      drpState.leftY = ny; drpState.leftM = nm;
+      drpRender();
+      return;
+    }
+    const act = e.target.closest?.('[data-drp-act]');
+    if (act) {
+      const range = drpState.range, anchor = drpState.anchor, onChange = drpState.onChange;
+      if (act.dataset.drpAct === 'clear' && range) {
+        range.from = ''; range.to = '';
+        syncDateRangePill(anchor, range);
+        closeDateRangePopover();
+        if (onChange) onChange();
+      } else if (act.dataset.drpAct === 'today' && range) {
+        const today = nowCST();
+        range.from = today; range.to = today;
+        syncDateRangePill(anchor, range);
+        closeDateRangePopover();
+        if (onChange) onChange();
+      }
+      return;
+    }
+    const cell = e.target.closest?.('.drp-cell[data-day]');
+    if (!cell || !drpState.range) return;
+    const day = cell.dataset.day;
+    if (!drpState.pickStart) {
+      drpState.pickStart = day;
+      drpState.hoverDay = day;
+      drpPaintHighlight();
+    } else {
+      const a = drpState.pickStart, b = day;
+      const range = drpState.range, anchor = drpState.anchor, onChange = drpState.onChange;
+      range.from = a <= b ? a : b;
+      range.to = a <= b ? b : a;
+      syncDateRangePill(anchor, range);
+      closeDateRangePopover();
+      if (onChange) onChange();
+    }
+  });
+  document.addEventListener('click', e => {
+    if (!drpState.anchor) return;
+    if (drpState.pop?.contains(e.target) || drpState.anchor.contains(e.target)) return;
+    closeDateRangePopover();
+  });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && drpState.anchor) closeDateRangePopover(); });
+  window.addEventListener('resize', () => { if (drpState.anchor) drpRender(); });
+  drpState.pop = pop;
+  return pop;
+}
+function openDateRangePopover(anchor, range, onChange) {
+  if (drpState.anchor === anchor) { closeDateRangePopover(); return; }
+  closeDateRangePopover();
+  const pop = ensureDateRangePopover();
+  drpState.anchor = anchor;
+  drpState.range = range;
+  drpState.onChange = onChange;
+  drpState.pickStart = '';
+  drpState.hoverDay = '';
+  const narrow = window.innerWidth <= 640;
+  const baseIso = range?.from || range?.to || nowCST();
+  const by = Number(baseIso.slice(0, 4)), bm = Number(baseIso.slice(5, 7)) - 1;
+  if (range?.from || narrow) { drpState.leftY = by; drpState.leftM = bm; }
+  else { const [ly, lm] = drpShiftMonth(by, bm, -1); drpState.leftY = ly; drpState.leftM = lm; }
+  anchor.classList.add('is-open');
+  anchor.setAttribute('aria-expanded', 'true');
+  pop.classList.remove('hidden');
+  drpRender();
+}
+function bindDateRangePill(el, range, onChange) {
+  if (!el) return;
+  const clearBtn = $('[data-drp-clear]', el);
+  if (clearBtn) {
+    clearBtn.onclick = e => {
+      e.stopPropagation();
+      range.from = ''; range.to = '';
+      syncDateRangePill(el, range);
+      if (drpState.anchor === el) closeDateRangePopover();
+      if (onChange) onChange();
+    };
+  }
+  el.onclick = e => { e.stopPropagation(); openDateRangePopover(el, range, onChange); };
+  el.onkeydown = e => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDateRangePopover(el, range, onChange); }
+  };
+}
+
 async function render() {
+  closeDateRangePopover();
   const seq = ++renderSeq;
   const v = state.view;
   const V = state.views || {};
@@ -552,11 +791,7 @@ async function render() {
       <div class="subpage-head">
         <p class="subpage-desc" id="tripSyncDesc">${esc(state.tripSyncing && state.tripSyncProgress ? state.tripSyncProgress : '筛选行程记录、查看汇总统计与单次行程详情')}</p>
         <div class="subpage-controls">
-          <div class="date-range-pill">
-            <input type="date" id="tripFrom" value="${esc(tr.from)}" aria-label="开始日期" />
-            <span class="dr-sep" aria-hidden="true">→</span>
-            <input type="date" id="tripTo" value="${esc(tr.to)}" aria-label="结束日期" />
-          </div>
+          ${renderDateRangePill('tripDateRange', tr, '选择行程日期范围')}
           <select id="tripCity" class="ctrl-select" aria-label="到访城市">
             <option value="all" ${state.tripCity === 'all' ? 'selected' : ''}>全部到访城市</option>
             ${cities.map(city => `<option value="${esc(city)}" ${state.tripCity === city ? 'selected' : ''}>${esc(city)}</option>`).join('')}
@@ -778,8 +1013,7 @@ async function render() {
       if (moreBtn) moreBtn.onclick = () => { state.tripLimit += 20; paint(); };
     };
 
-    $('#tripFrom').onchange = e => { tr.from = e.target.value; state.tripLimit = 20; paint(); };
-    $('#tripTo').onchange = e => { tr.to = e.target.value; state.tripLimit = 20; paint(); };
+    bindDateRangePill($('#tripDateRange'), tr, () => { state.tripLimit = 20; paint(); });
     $('#tripCity').onchange = e => { state.tripCity = e.target.value; state.tripLimit = 20; paint(); };
     $('#tripSearch').oninput = e => { state.tripQuery = e.target.value.trim(); state.tripLimit = 20; paint(); };
     $('#tripSort').onchange = e => { state.tripSort = e.target.value; paint(); };
@@ -805,11 +1039,7 @@ async function render() {
       <div class="subpage-head">
         <p class="subpage-desc">记录每一次充电过程，掌握电量变化与充电趋势</p>
         <div class="subpage-controls">
-          <div class="date-range-pill">
-            <input type="date" id="chgFrom" value="${esc(cr.from)}" aria-label="开始日期" />
-            <span class="dr-sep" aria-hidden="true">→</span>
-            <input type="date" id="chgTo" value="${esc(cr.to)}" aria-label="结束日期" />
-          </div>
+          ${renderDateRangePill('chgDateRange', cr, '选择充电日期范围')}
           <div class="search-pill">
             <input type="search" id="chgSearch" value="${esc(state.chargeQuery)}" placeholder="搜索充电地点或类型" aria-label="搜索充电地点" />
             <span class="sp-ico" aria-hidden="true">${ICO.search}</span>
@@ -930,8 +1160,7 @@ async function render() {
       if (moreBtn) moreBtn.onclick = () => { state.chargeLimit += 20; paint(); };
     };
 
-    $('#chgFrom').onchange = e => { cr.from = e.target.value; state.chargeLimit = 20; paint(); };
-    $('#chgTo').onchange = e => { cr.to = e.target.value; state.chargeLimit = 20; paint(); };
+    bindDateRangePill($('#chgDateRange'), cr, () => { state.chargeLimit = 20; paint(); });
     $('#chgSearch').oninput = e => { state.chargeQuery = e.target.value.trim(); state.chargeLimit = 20; paint(); };
     $('#chgSort').onchange = e => { state.chargeSort = e.target.value; paint(); };
     $$('[data-cf]', c).forEach(b => b.onclick = () => {
@@ -968,11 +1197,7 @@ async function render() {
       <div class="subpage-head">
         <p class="subpage-desc">查看车辆路线轨迹、高频路线、起终点分布与全国足迹</p>
         <div class="subpage-controls">
-          <div class="date-range-pill">
-            <input type="date" id="fpFrom" value="${esc(fr.from)}" aria-label="开始日期" />
-            <span class="dr-sep" aria-hidden="true">→</span>
-            <input type="date" id="fpTo" value="${esc(fr.to)}" aria-label="结束日期" />
-          </div>
+          ${renderDateRangePill('fpDateRange', fr, '选择足迹日期范围')}
         </div>
       </div>
       <div class="card fp-shell">
@@ -1088,8 +1313,7 @@ async function render() {
       }
     };
 
-    $('#fpFrom').onchange = e => { fr.from = e.target.value; refresh(); };
-    $('#fpTo').onchange = e => { fr.to = e.target.value; refresh(); };
+    bindDateRangePill($('#fpDateRange'), fr, () => refresh());
     $$('[data-fpmode]', c).forEach(b => b.onclick = () => {
       state.fpMode = b.dataset.fpmode;
       $$('[data-fpmode]', c).forEach(x => x.classList.toggle('active', x === b));
@@ -1401,7 +1625,12 @@ async function render() {
     const lastSync = fmtSync(s.cursor?.lastOk || s.cursor?.lastRun);
     const totalRecords = (V.counts || []).reduce((n, x) => n + Number(x.n || 0), 0);
     const countTags = (V.counts || []).map(x => `<span class="tag"><span>${esc(x.source)}</span><b>${esc(x.n)}</b></span>`).join('');
-    const opts = ['', ...new Set(state.records.map(r => r.source))].map(x => `<option value="${esc(x)}" ${state.source === x ? 'selected' : ''}>${esc(x || '全部接口')}</option>`).join('');
+    const sources = [...new Set([
+      ...(V.counts || []).map(x => x.source),
+      ...state.records.map(r => r.source),
+      ...(state.source ? [state.source] : []),
+    ].filter(Boolean))].sort();
+    const opts = ['', ...sources].map(x => `<option value="${esc(x)}" ${state.source === x ? 'selected' : ''}>${esc(x || '全部接口')}</option>`).join('');
     const engineLabel = state.config.mapEnabled
       ? (state.config.mapProvider === 'amap' && state.config.amapKeyConfigured ? '高德 JS API' : '免 Key 瓦片')
       : '已关闭';

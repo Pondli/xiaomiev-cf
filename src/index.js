@@ -248,8 +248,10 @@ async function handleApi(request, env, url) {
   // 原始记录查询（分页，返回小米原格式 JSON）
   if (path === '/api/records') {
     const source = url.searchParams.get('source');
-    const limit = Math.min(Number(url.searchParams.get('limit') || 50), 200);
-    const offset = Number(url.searchParams.get('offset') || 0);
+    const rawLimit = Number(url.searchParams.get('limit'));
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.trunc(rawLimit), 200) : 50;
+    const rawOffset = Number(url.searchParams.get('offset'));
+    const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.trunc(rawOffset) : 0;
     const sql = source
       ? 'SELECT * FROM raw_records WHERE source=? ORDER BY id DESC LIMIT ? OFFSET ?'
       : 'SELECT * FROM raw_records ORDER BY id DESC LIMIT ? OFFSET ?';
@@ -296,7 +298,7 @@ async function handleApi(request, env, url) {
       take('trip/dataPage', 1),
       take('queryMonthStats', 60),
       take('charge/record', 400),
-      take('trip/list', 60),
+      take('trip/list', 400),
       take('parking-spot', 1),
     ]);
     const iids = statusRows[0]?.data?.iids || [];
@@ -432,7 +434,10 @@ export default {
   async scheduled(event, env, ctx) {
     ctx.waitUntil((async () => {
       for (let i = 0; i < 4; i++) {
-        try { await syncStep(env, i > 0); } catch (e) { break; }
+        try {
+          const cur = await syncStep(env, i > 0);
+          if (cur?.phase === 'done') break;
+        } catch (e) { break; }
       }
     })());
   },

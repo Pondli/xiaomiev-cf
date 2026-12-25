@@ -10,8 +10,8 @@ export function formatDate(raw) {
     return new Date(raw).toISOString().slice(0, 10);
   }
   const s = String(raw);
-  if (/^\d{8}$/.test(s)) return `${s.slice(0, 4)}-${s.slice(2, 4)}-${s.slice(4, 6)}`;
-  if (/^\d{6}$/.test(s)) return `${s.slice(0, 4)}-${s.slice(2, 4)}`;
+  if (/^\d{8}$/.test(s)) return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+  if (/^\d{6}$/.test(s)) return `${s.slice(0, 4)}-${s.slice(4, 6)}`;
   if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
   if (/^\d{4}-\d{2}$/.test(s)) return s.slice(0, 7);
   return null;

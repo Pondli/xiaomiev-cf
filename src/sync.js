@@ -65,20 +65,36 @@ function expandChargeMonths(d) {
   return out.reverse(); // 最新月份优先
 }
 
+// 北京时间的 YYYYMMDD（offsetDays 可为负），与服务端窗口按自然日对齐
+function cstDay(offsetDays = 0) {
+  const d = new Date(Date.now() + offsetDays * 86400000 + 8 * 3600000);
+  return `${d.getUTCFullYear()}${pad2(d.getUTCMonth() + 1)}${pad2(d.getUTCDate())}`;
+}
+
 function recentDays(count = 7) {
   const out = [];
-  const base = new Date();
-  for (let i = 0; i < count; i++) {
-    const d = new Date(base.getTime() - i * 86400000);
+  for (let i = 0; i < count; i++) out.push(cstDay(-i));
+  return out;
+}
+
+// 补齐末个月报日期之后至今天的全部自然日，避免月初至 7 天前出现同步盲区
+function daysAfter(lastYmd, maxDays = 62) {
+  if (!/^\d{8}$/.test(String(lastYmd || ''))) return [];
+  const today = cstDay(0);
+  if (lastYmd >= today) return [];
+  const startMs = Date.UTC(+lastYmd.slice(0, 4), +lastYmd.slice(4, 6) - 1, +lastYmd.slice(6, 8)) + 86400000;
+  const endMs = Date.UTC(+today.slice(0, 4), +today.slice(4, 6) - 1, +today.slice(6, 8));
+  const out = [];
+  for (let t = endMs; t >= startMs && out.length < maxDays; t -= 86400000) {
+    const d = new Date(t);
     out.push(`${d.getUTCFullYear()}${pad2(d.getUTCMonth() + 1)}${pad2(d.getUTCDate())}`);
   }
   return out;
 }
 
-// 北京时间的 YYYYMMDD（offsetDays 可为负），与服务端窗口按自然日对齐
-function cstDay(offsetDays = 0) {
-  const d = new Date(Date.now() + offsetDays * 86400000 + 8 * 3600000);
-  return `${d.getUTCFullYear()}${pad2(d.getUTCMonth() + 1)}${pad2(d.getUTCDate())}`;
+function prevMonthOf(ym) {
+  const y = Number(ym.slice(0, 4)), m = Number(ym.slice(4, 6));
+  return m === 1 ? `${y - 1}12` : `${y}${pad2(m - 1)}`;
 }
 
 // 从月度统计的每日里程中筛出活跃日，精准补拉行程明细
@@ -156,7 +172,8 @@ export async function syncStep(env, skipRefresh = false) {
       if (cur.monthIdx >= cur.months.length) {
         const rows = await db.prepare("SELECT raw_json FROM raw_records WHERE source='queryMonthStats'").all();
         const active = activeDaysFromStats((rows.results || []).map(r => JSON.parse(r.raw_json)));
-        cur.activeDays = [...new Set([...active, ...recentDays(7)])].sort().reverse();
+        const lastStatDay = active.length ? [...active].sort().pop() : '';
+        cur.activeDays = [...new Set([...active, ...daysAfter(lastStatDay), ...recentDays(7)])].sort().reverse();
         cur.dayIdx = 0;
       }
       return await commit(cur.monthIdx < cur.months.length ? 'month_stats' : 'data_page');
@@ -186,11 +203,15 @@ export async function syncStep(env, skipRefresh = false) {
       return await commit('charges');
     }
 
-    // 阶段 6：逐月补拉充电记录（一次可返回多个月，逐条原格式保存）
+    // 阶段 6：逐月补拉充电记录（当月与上月每次增量刷新，其余月份按主键跳过）
     if (cur.phase === 'charges') {
+      const curMonth = cstDay(0).slice(0, 6);
+      const prevMonth = prevMonthOf(curMonth);
       while (budget() && cur.chargeIdx < cur.chargeMonths.length) {
         const month = cur.chargeMonths[cur.chargeIdx++];
-        if (cur.doneChargeMonths.includes(month) || (await exists(db, 'charge/month', month))) continue;
+        const isRecentMonth = month === curMonth || month === prevMonth;
+        if (cur.doneChargeMonths.includes(month)) continue;
+        if (!isRecentMonth && (await exists(db, 'charge/month', month))) continue;
         const resp = await api.getChargeList(auth, vid, month, 1);
         for (const m of Array.isArray(resp?.data) ? resp.data : []) {
           if (!m?.month) continue;
@@ -225,17 +246,22 @@ export async function syncStep(env, skipRefresh = false) {
         cur.dayIdx = 0;
       }
       const cutoff = cstDay(-TRIP_DETAIL_RETENTION_DAYS);
+      const freshFloor = cstDay(-2); // 近 3 天强制重拉，避免当日/跨午夜新增行程被跳过
       while (budget() && cur.dayIdx < cur.activeDays.length) {
         const day = cur.activeDays[cur.dayIdx++];
         // 小米服务端仅保留近 365 天行程明细，更早日期直接跳过不浪费请求配额
         if (day < cutoff) continue;
-        if (!(await exists(db, 'trip/list', day))) {
+        const isFreshDay = day >= freshFloor;
+        if (isFreshDay || !(await exists(db, 'trip/list', day))) {
           const resp = await api.getTripList(auth, vid, day, 1);
           const list = Array.isArray(resp?.data) ? resp.data : [];
           for (const d of list) {
             await saveRaw(db, 'trip/list', d, vid);
             for (const t of d?.carTripList || []) {
-              if (t?.tripId) cur.pendingTrips.push(String(t.tripId));
+              if (!t?.tripId) continue;
+              const tid = String(t.tripId);
+              if (isFreshDay && (await exists(db, 'trip/detail', tid)) && (await exists(db, 'trip/track', tid))) continue;
+              cur.pendingTrips.push(tid);
             }
           }
           steps++;

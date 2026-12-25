@@ -130,7 +130,7 @@ function withFullscreen(container, onResize, cfg = {}) {
   return () => {
     document.removeEventListener('fullscreenchange', onFsChange);
     document.removeEventListener('keydown', onKey);
-    if (document.fullscreenElement === container) document.exitFullscreen().catch(() => {});
+    if (document.fullscreenElement && isOn()) document.exitFullscreen().catch(() => {});
     document.body.classList.remove('map-fs-open');
     btn.remove();
     if (auto) bar.remove();
@@ -238,6 +238,7 @@ function amapAdapter(container, AMap, theme, cfg = {}) {
   let fallbackTimer = null;
   let fallbackPts = [];
   let fallbackIdx = 0;
+  let usingFallback = false;
   let replayGen = 0;
   let infoWin = null;
   const showInfo = (pos, text) => {
@@ -267,6 +268,7 @@ function amapAdapter(container, AMap, theme, cfg = {}) {
   const emit = s => { replayStatus = s; if (replayCb) replayCb(s); };
   const clearReplay = () => {
     clearTimeout(fallbackTimer); fallbackTimer = null;
+    usingFallback = false;
     if (replayMarker) {
       try { replayMarker.stopMove && replayMarker.stopMove(); } catch {}
       replayMarker.setMap(null); replayMarker = null;
@@ -327,9 +329,11 @@ function amapAdapter(container, AMap, theme, cfg = {}) {
               }
             });
             replayMarker.on('moveend', () => emit('ended'));
+            usingFallback = false;
             emit('playing');
           } catch (e) {
             console.warn('高德 MoveAnimation 不可用，使用逐点回放', e);
+            usingFallback = true;
             emit('playing'); fallbackStep();
           }
         };
@@ -339,14 +343,20 @@ function amapAdapter(container, AMap, theme, cfg = {}) {
       pause() {
         if (replayStatus !== 'playing') return;
         clearTimeout(fallbackTimer); fallbackTimer = null;
-        try { replayMarker && replayMarker.pauseMove && replayMarker.pauseMove(); } catch {}
+        if (!usingFallback) {
+          try { replayMarker && replayMarker.pauseMove && replayMarker.pauseMove(); } catch {}
+        }
         emit('paused');
       },
       resume() {
         if (replayStatus !== 'paused') return;
-        try { replayMarker && replayMarker.resumeMove && replayMarker.resumeMove(); } catch {}
-        emit('playing');
-        if (fallbackPts.length > 1) fallbackStep();
+        if (usingFallback) {
+          emit('playing');
+          if (fallbackPts.length > 1) fallbackStep();
+        } else {
+          try { replayMarker && replayMarker.resumeMove && replayMarker.resumeMove(); } catch {}
+          emit('playing');
+        }
       },
       stop() { clearReplay(); },
     },
