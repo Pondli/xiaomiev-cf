@@ -1,64 +1,99 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="dark">
+<html lang="zh-CN" data-theme="light">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>xiaomiev-cf · 个人车辆数据台账</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%233ecfaf'/%3E%3Ctext x='32' y='42' font-size='26' font-family='sans-serif' font-weight='800' text-anchor='middle' fill='%2304241d'%3EMI%3C/text%3E%3C/svg%3E" />
+  <title>DRIVE / LOG · 个人车辆数据台账</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='8' fill='%23f8f7f3' stroke='%23dcd9cf' stroke-width='4'/%3E%3Cpath d='M36 14L24 50h8l12-36h-8z' fill='%23ec6d24'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
   <!-- 登录页 -->
   <div id="loginView" class="login-wrap hidden">
     <div class="login-card">
-      <div class="brand"><span class="brand-mark">MI</span><div><h1>xiaomiev-cf</h1><p>个人车辆数据台账</p></div></div>
-      <p class="muted">私有部署 · 原始格式留档 · 自动补齐历史</p>
+      <div class="login-header">
+        <div class="brand-logo">
+          <span class="brand-slash" aria-hidden="true"></span>
+          <span class="brand-wordmark">DRIVE <em>/</em> LOG</span>
+        </div>
+        <p class="login-sub">个人车辆数据台账 · 原始格式留档</p>
+      </div>
       <form id="loginForm" class="form">
         <label>用户名<input id="user" type="text" required autocomplete="username" placeholder="默认 admin" value="admin" /></label>
         <label>管理密码<input id="pwd" type="password" required autocomplete="current-password" placeholder="输入管理密码" /></label>
-        <button class="btn primary" type="submit">进入台账</button>
+        <button class="btn primary btn-lg" type="submit">进入台账</button>
       </form>
       <p id="loginErr" class="err"></p>
-      <p class="muted" style="font-size:12px;line-height:1.6">忘记密码？用部署时的 Cloudflare API Token 运行 <code>scripts/reset-password.sh</code> 即可重置，无需旧密码。</p>
+      <p class="login-foot">忘记密码可运行 <code>scripts/reset-password.sh</code> 重置。</p>
     </div>
   </div>
 
   <!-- 主应用 -->
   <div id="appView" class="shell hidden">
     <header class="topbar">
-      <div class="menu-wrap">
-        <button id="menuBtn" class="brand-mark menu-btn" type="button" aria-haspopup="true" aria-expanded="false" aria-label="打开菜单" title="xiaomiev-cf · 菜单">MI</button>
-        <div id="appMenu" class="menu-pop hidden" role="menu">
-          <div class="menu-head">
-            <b>xiaomiev-cf</b>
-            <span id="menuVehicle" class="menu-sub">未绑定车辆</span>
+      <div class="topbar-inner">
+        <div class="topbar-left">
+          <a href="#dashboard" id="brandHome" class="brand-logo" aria-label="返回总览">
+            <span class="brand-slash" aria-hidden="true"></span>
+            <span class="brand-wordmark">DRIVE <em>/</em> LOG</span>
+          </a>
+          <nav id="nav" aria-label="主导航">
+            <button data-view="dashboard" class="active">总览</button>
+            <button data-view="trips">行程</button>
+            <button data-view="footprint">足迹</button>
+            <button data-view="charging">充电</button>
+            <button data-view="efficiency">能效</button>
+            <button data-view="status">车况</button>
+          </nav>
+        </div>
+
+        <div class="topbar-right">
+          <div class="top-meta">
+            <span id="vehicleBadge" class="vehicle-pill">未绑定车辆</span>
+            <span id="syncMeta" class="sync-meta"></span>
           </div>
-          <button type="button" class="menu-item" id="menuTheme" role="menuitem"><span>主题</span><em id="menuThemeLabel">深色</em></button>
-          <button type="button" class="menu-item" id="menuSync" role="menuitem"><span>同步</span><em id="menuSyncLabel">立即同步</em></button>
-          <button type="button" class="menu-item" id="menuSettings" role="menuitem"><span>设置</span><em>地图 · 账号</em></button>
-          <button type="button" class="menu-item" id="menuLogout" role="menuitem"><span>退出</span><em>退出登录</em></button>
+          <button id="privacyBtn" class="privacy-toggle-btn" type="button" aria-pressed="false" title="当前已隐藏车牌与定位名称，点击显示">
+            <span class="priv-ico" aria-hidden="true"></span>
+            <span class="priv-label">显示隐私</span>
+          </button>
+          <div class="menu-wrap">
+            <button id="menuBtn" class="icon-menu-btn" type="button" aria-haspopup="true" aria-expanded="false" aria-label="打开菜单" title="DRIVE / LOG · 菜单">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M2.5 4.25H13.5M2.5 8H13.5M2.5 11.75H13.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="square"/>
+              </svg>
+            </button>
+            <div id="appMenu" class="menu-pop hidden" role="menu">
+              <div class="menu-head">
+                <b>DRIVE / LOG</b>
+                <span id="menuVehicle" class="menu-sub">未绑定车辆</span>
+              </div>
+              <div class="menu-group">
+                <button type="button" class="menu-item" id="menuPrivacy" role="menuitem"><span>车牌与定位</span><em id="menuPrivacyLabel">已隐藏</em></button>
+                <button type="button" class="menu-item" id="menuTheme" role="menuitem"><span>主题外观</span><em id="menuThemeLabel">浅色</em></button>
+                <button type="button" class="menu-item" id="menuSync" role="menuitem"><span>同步数据</span><em id="menuSyncLabel">立即同步</em></button>
+                <button type="button" class="menu-item" id="menuSettings" role="menuitem"><span>系统设置</span><em>地图 · 账号</em></button>
+              </div>
+              <div class="menu-sep"></div>
+              <div class="menu-group">
+                <button type="button" class="menu-item menu-item-danger" id="menuLogout" role="menuitem"><span>退出登录</span></button>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
-      <nav id="nav">
-        <button data-view="dashboard" class="active">总览</button>
-        <button data-view="trips">行程</button>
-        <button data-view="footprint">足迹</button>
-        <button data-view="charging">充电</button>
-        <button data-view="efficiency">能效</button>
-        <button data-view="status">车况</button>
-      </nav>
-      <div class="top-meta">
-        <span id="vehicleBadge" class="badge">未绑定车辆</span>
-        <span id="syncMeta" class="sync-meta"></span>
-      </div>
     </header>
+
     <div class="main">
-      <div class="content-head"><h2 id="viewTitle">总览</h2></div>
+      <div class="content-head">
+        <span id="viewIndex" class="head-index">01 / 06</span>
+        <h2 id="viewTitle">车辆总览</h2>
+        <div class="head-rule" aria-hidden="true"></div>
+      </div>
       <div id="content" class="content"></div>
     </div>
   </div>
 
-  <div id="toast" class="toast hidden"></div>
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
   <script type="module" src="/app.js"></script>
 </body>
 </html>

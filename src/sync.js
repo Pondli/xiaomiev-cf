@@ -20,12 +20,22 @@ const TRIP_DETAIL_RETENTION_DAYS = 365;
 async function validAuth(env, skipRefresh = false) {
   let auth = await loadAuth(env.DB, env.AUTH_SECRET);
   if (!auth) throw new Error('未绑定小米账号，请先在设置页扫码登录');
+  if (!auth.mobileId || !auth.deviceId) {
+    auth = {
+      ...auth,
+      deviceId: auth.deviceId || ('an_' + crypto.randomUUID().replace(/-/g, '')),
+      mobileId: auth.mobileId || crypto.randomUUID(),
+    };
+    await saveAuth(env.DB, env.AUTH_SECRET, auth);
+  }
   if (skipRefresh) return auth;
   // 优先静默续期；passToken 因其他端登录被顶掉时，保留现有 serviceToken 继续尝试
   try {
     auth = await refreshAuth(auth);
     await saveAuth(env.DB, env.AUTH_SECRET, auth);
   } catch { /* 业务接口若 401 会明确提示重新扫码 */ }
+  // 每次同步周期开始时向 ICCC 注册固定设备会话，避免业务接口报 401/1003
+  await api.loginDevice(auth);
   return auth;
 }
 
@@ -146,7 +156,7 @@ export async function syncStep(env, skipRefresh = false) {
       if (cur.monthIdx >= cur.months.length) {
         const rows = await db.prepare("SELECT raw_json FROM raw_records WHERE source='queryMonthStats'").all();
         const active = activeDaysFromStats((rows.results || []).map(r => JSON.parse(r.raw_json)));
-        cur.activeDays = [...new Set([...active, ...recentDays(7)])].sort();
+        cur.activeDays = [...new Set([...active, ...recentDays(7)])].sort().reverse();
         cur.dayIdx = 0;
       }
       return await commit(cur.monthIdx < cur.months.length ? 'month_stats' : 'data_page');
@@ -204,16 +214,21 @@ export async function syncStep(env, skipRefresh = false) {
       return await commit('trip_days');
     }
 
-    // 阶段 8：按月度统计中的活跃日逐日补拉行程列表
+    // 阶段 8：按月度统计中的活跃日逐日补拉行程列表（最新日期优先，超 365 天保留期直接跳过）
     if (!Array.isArray(cur.activeDays)) cur.activeDays = recentDays(7);
     if (!Array.isArray(cur.emptyDays)) cur.emptyDays = [];
+    if (!Array.isArray(cur.pendingTrips)) cur.pendingTrips = [];
     if (cur.phase === 'trip_days') {
+      // 兼容旧游标：若已保存的 activeDays 为升序，反转为最新优先并从头扫描（已入库日期会自动跳过）
+      if (cur.activeDays.length > 1 && cur.activeDays[0] < cur.activeDays[cur.activeDays.length - 1]) {
+        cur.activeDays = [...cur.activeDays].sort().reverse();
+        cur.dayIdx = 0;
+      }
       const cutoff = cstDay(-TRIP_DETAIL_RETENTION_DAYS);
       while (budget() && cur.dayIdx < cur.activeDays.length) {
         const day = cur.activeDays[cur.dayIdx++];
-        const expired = day < cutoff;
-        // 超出保留期且此前已确认无明细：不再请求
-        if (expired && cur.emptyDays.includes(day)) continue;
+        // 小米服务端仅保留近 365 天行程明细，更早日期直接跳过不浪费请求配额
+        if (day < cutoff) continue;
         if (!(await exists(db, 'trip/list', day))) {
           const resp = await api.getTripList(auth, vid, day, 1);
           const list = Array.isArray(resp?.data) ? resp.data : [];
@@ -223,13 +238,14 @@ export async function syncStep(env, skipRefresh = false) {
               if (t?.tripId) cur.pendingTrips.push(String(t.tripId));
             }
           }
-          // 超窗日期空响应即确认无明细，记入游标避免后续每次同步重复请求
-          if (expired && !list.length) cur.emptyDays.push(day);
           steps++;
+          // 拉到一批待查行程后优先切入 details，让最新行程详情与轨迹尽快入库展示
+          if (cur.pendingTrips.length >= 4) break;
         }
       }
       cur.pendingTrips = [...new Set(cur.pendingTrips || [])];
-      return await commit(cur.dayIdx < cur.activeDays.length ? 'trip_days' : 'details');
+      if (cur.pendingTrips.length) return await commit('details');
+      return await commit(cur.dayIdx < cur.activeDays.length ? 'trip_days' : 'done');
     }
 
     // 阶段 9：逐条补拉缺失的行程详情与轨迹
@@ -247,7 +263,8 @@ export async function syncStep(env, skipRefresh = false) {
           steps++;
         }
       }
-      return await commit(cur.pendingTrips.length ? 'details' : 'done');
+      if (cur.pendingTrips.length) return await commit('details');
+      return await commit(cur.dayIdx < cur.activeDays.length ? 'trip_days' : 'done');
     }
 
     // 完成态：下次触发时重回 cars，靠主键去重做增量检查

@@ -238,8 +238,11 @@ async function handleApi(request, env, url) {
   // 同步（手动触发，分步推进，控制单次 CPU 与子请求）
   if (path === '/api/sync' && request.method === 'POST') {
     let last;
-    for (let i = 0; i < 4; i++) last = await syncStep(env, i > 0);
-    return json({ ok: true, cursor: last });
+    for (let i = 0; i < 4; i++) {
+      last = await syncStep(env, i > 0);
+      if (last?.phase === 'done') break;
+    }
+    return json({ ok: true, done: last?.phase === 'done', cursor: last });
   }
 
   // 原始记录查询（分页，返回小米原格式 JSON）
@@ -337,7 +340,8 @@ async function handleApi(request, env, url) {
       timestamp: iids[0]?.timestamp || null,
     };
     // 累计里程曲线：逐日里程来自 queryMonthStats.dayStats.dayMileages；
-    // 当月月报未生成时以实时总里程（iid 13.2.1）作为末段锚点
+    // 当月（末个月报之后）已跑里程来自 trip/list，结合当前实时总里程反推月报起点前的历史基线，
+    // 确保月报终点落在「当前总里程 − 当月已跑里程」，虚线末段仅代表当月增量并严丝合缝落在当前总里程
     const dayMileage = new Map();
     for (const row of monthRows) {
       const list = row.data?.dayStats?.dayMileages || [];
@@ -348,17 +352,40 @@ async function handleApi(request, env, url) {
       }
     }
     const days = [...dayMileage.keys()].sort();
+    const todayCST = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+    const lastStatDay = days[days.length - 1] || null;
+    const statsTotal = days.reduce((s, day) => s + dayMileage.get(day), 0);
+    const postStatDays = new Map();
+    if (lastStatDay) {
+      for (const row of tripRows) {
+        const rawDay = String(row.data?.dayStr || row.key || '');
+        if (!/^\d{8}$/.test(rawDay)) continue;
+        const dayISO = `${rawDay.slice(0, 4)}-${rawDay.slice(4, 6)}-${rawDay.slice(6, 8)}`;
+        if (dayISO <= lastStatDay) continue;
+        const sumMeters = numOrNull(row.data?.summary?.dayDrivingMileage);
+        const meters = sumMeters != null
+          ? sumMeters
+          : (Array.isArray(row.data?.carTripList) ? row.data.carTripList : [])
+              .reduce((s, t) => s + (Number(t?.drivingMileage) || 0), 0);
+        if (meters > 0) postStatDays.set(dayISO, meters / 1000);
+      }
+    }
+    const postStatMileage = [...postStatDays.values()].reduce((s, v) => s + v, 0);
+    const liveTotal = status.totalMileage ?? numOrNull(pageRows[0]?.data?.stat?.totalMileage);
+    const currentMileage = liveTotal != null && days.length ? Math.round(liveTotal * 10) / 10 : null;
+    const baseOffset = currentMileage != null
+      ? Math.max(0, currentMileage - postStatMileage - statsTotal)
+      : 0;
     const mileagePoints = [];
-    let cumMileage = 0;
+    let cumMileage = baseOffset;
     for (const day of days) {
       cumMileage += dayMileage.get(day);
       mileagePoints.push([day, Math.round(cumMileage * 10) / 10]);
     }
-    const todayCST = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
-    const lastStatDay = days[days.length - 1] || null;
-    const currentMileage = status.totalMileage != null && mileagePoints.length ? status.totalMileage : null;
     const mileage = {
       points: mileagePoints,
+      baseOffset: Math.round(baseOffset * 10) / 10,
+      postStatMileage: Math.round(postStatMileage * 10) / 10,
       statsThrough: lastStatDay,
       current: currentMileage,
       today: todayCST,
